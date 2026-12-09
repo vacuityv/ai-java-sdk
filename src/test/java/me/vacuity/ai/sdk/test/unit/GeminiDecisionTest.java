@@ -3,7 +3,9 @@ package me.vacuity.ai.sdk.test.unit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import me.vacuity.ai.sdk.gemini.GeminiClient;
+import me.vacuity.ai.sdk.gemini.decision.constant.DecisionConstant;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionInput;
+import me.vacuity.ai.sdk.gemini.decision.request.DecisionProcessing;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionQuestion;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionRequest;
 import me.vacuity.ai.sdk.gemini.decision.response.Decision;
@@ -267,5 +269,60 @@ public class GeminiDecisionTest {
         assertTrue(sent.get("questions").isObject(),
                 "Gemini keys its questions by id, where OpenAI's Decisions API lists them");
         assertNotNull(sent.get("questions").get("my_id"));
+    }
+
+    // ------------------------------------------------------------- 文档 processing(2.7.0)
+
+    /**
+     * Every wire name of {@code processing} is snake_case under a mapper with
+     * no naming strategy, and {@code type} is required — the factory sets it.
+     */
+    @Test
+    public void documentProcessingWireNames() {
+        JsonNode block = mapper.valueToTree(DecisionInput.document("QUJD",
+                DecisionProcessing.pages(3, 7,
+                        DecisionConstant.CONTENT_LAYER_PAGE_IMAGE,
+                        DecisionConstant.CONTENT_LAYER_PAGE_TEXT)));
+
+        assertEquals("document", block.path("type").asText());
+        assertEquals("application/pdf", block.path("mime_type").asText());
+        JsonNode processing = block.path("processing");
+        assertEquals("static", processing.path("type").asText(),
+                "type is required by the server, so the factory must set it");
+        JsonNode pageOptions = processing.path("page_options");
+        assertEquals(3, pageOptions.path("start_page").asInt());
+        assertEquals(7, pageOptions.path("end_page").asInt());
+        assertEquals("page_image", pageOptions.path("content_layers").get(0).asText());
+        assertEquals("page_text", pageOptions.path("content_layers").get(1).asText());
+        assertEquals(2, processing.size(), "only type and page_options: " + processing);
+        assertEquals(3, pageOptions.size(), "only the three page options: " + pageOptions);
+    }
+
+    /**
+     * Unset options must be absent, not null. The SDK's own mapper is NON_NULL
+     * globally, so this uses a bare mapper: the classes' own annotations must
+     * hold up for anyone serializing a request with their own mapper too.
+     */
+    @Test
+    public void unsetPageOptionsAreOmitted() {
+        ObjectMapper bare = new ObjectMapper();
+        JsonNode openEnded = bare.valueToTree(DecisionProcessing.pages(3, null))
+                .path("page_options");
+        assertEquals(1, openEnded.size(), "only start_page: " + openEnded);
+        assertTrue(openEnded.has("start_page"));
+
+        JsonNode layersOnly = bare.valueToTree(
+                DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_TEXT))
+                .path("page_options");
+        assertEquals(1, layersOnly.size(), "only content_layers: " + layersOnly);
+        assertEquals("page_text", layersOnly.path("content_layers").get(0).asText());
+    }
+
+    /** A document without processing must serialize exactly as it did in 2.5.0. */
+    @Test
+    public void documentWithoutProcessingIsUnchanged() {
+        JsonNode block = mapper.valueToTree(DecisionInput.document("QUJD"));
+        assertTrue(!block.has("processing"), "no processing key unless set: " + block);
+        assertEquals(3, block.size(), "type, data, mime_type: " + block);
     }
 }

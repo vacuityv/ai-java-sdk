@@ -45,6 +45,14 @@ public class DecisionConstant {
     /** Images only. */
     public static final String RESOLUTION_ULTRA_HIGH = "ultra_high";
 
+    // ---- document processing (since 2.7.0)
+    /** The only {@code processing.type} there is; required when processing is set. */
+    public static final String PROCESSING_STATIC = "static";
+    /** Rendered page images, billed as image tokens. */
+    public static final String CONTENT_LAYER_PAGE_IMAGE = "page_image";
+    /** Text extracted from the file, billed as text tokens. */
+    public static final String CONTENT_LAYER_PAGE_TEXT = "page_text";
+
     private DecisionConstant() {
     }
 }

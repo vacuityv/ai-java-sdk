@@ -146,3 +146,18 @@
 
 - **离线**:233 个新增字段逐个做 JSON → 对象 → JSON 往返绑定测试;序列化契约与手写 builder 契约;每个契约测试都用变异证实能抓到对应错误
 - **真机**:15 个走 SDK 的测试(OpenAI 7 / Gemini 4 / Claude 4),覆盖全部能便宜触发的 P0 / P1
+
+### 追加:Gemini Decisions 复查(2026-12-09)
+
+Decisions 是 2.5.0 接的,没有机器可读规格(discovery 里没有这个端点),这次对着现行文档页逐字段复查,并把一次完整的真机响应逐个 key 和三个响应类比对(无缺口)。changelog 里 11 月 11 日发布后没有 Decisions 的新条目,但文档页有两处变化:
+
+| 发现 | 处理 |
+|---|---|
+| document 块的 `processing`(`type:"static"` + `page_options{start_page, end_page, content_layers}`),SDK 没有 | 新增 `DecisionProcessing` 与 `DecisionInput.document(pdf, processing)`。真机:切页改变答案(第 1–2 页 0.098 / 第 3 页 0.956),只要 `page_text` 时 image token 为 0;`type` 必填而文档页字段表没写 |
+| 设了 `processing` 但不写 `content_layers` 时只送页面图片,文字层被悄悄丢掉 | 写进 javadoc 与 README,并有真机测试钉住 |
+| 视频块支持公开 YouTube 链接 —— 2.5.0 时文档说不支持,SDK 照抄了 | 真机确认可用,改正 javadoc 与 README,加真机测试 |
+| `instructions` 可传 `TextContent` / `TextContent[]` | 不改:实测与等价字符串结果完全一致,改成 `Object` 会破坏 `getInstructions()` |
+| 错误体的 `code` 是字符串(`invalid_request` / `safety`),不是 Google 惯用的整数 | 不用改:SDK 错误类的 `code` 本来就是 String |
+
+未解释的实测差异:不设 `processing` 时 text 233,显式要两层时 text 167,只记录不下结论。
+

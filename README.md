@@ -654,7 +654,20 @@ decision.getUsage().getTotalOutputTokens();      // 恒为 0
         DecisionInput.document(base64Pdf)))                   // 仅 application/pdf
 ```
 
-也支持 `audio` / `video`,以及用 URL 引用:`DecisionInput.uri("image", url, "image/png")` —— 注意 URL 是**由 Google 去抓**,得从他们那边能访问到,不是从你这边。
+也支持 `audio` / `video`,以及用 URL 引用:`DecisionInput.uri("image", url, "image/png")` —— 注意 URL 是**由 Google 去抓**,得从他们那边能访问到,不是从你这边。Files API 的 URI 也行;视频块还可以直接给公开的 YouTube 链接(`DecisionInput.uri("video", youtubeUrl, "video/mp4")`)。2.5.0 时官方文档写的是不支持 YouTube,现在改了,已真机确认。
+
+**PDF 只读部分页、只读文字层**(2.7.0 起):
+
+```java
+// 只读第 3–7 页,图片和文字两层都要
+DecisionInput.document(base64Pdf, DecisionProcessing.pages(3, 7,
+        DecisionConstant.CONTENT_LAYER_PAGE_IMAGE, DecisionConstant.CONTENT_LAYER_PAGE_TEXT));
+
+// 整份只送抽取出的文字,不送页面图片 —— 省掉全部 image token
+DecisionInput.document(base64Pdf, DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_TEXT));
+```
+
+**坑:一旦设了 `processing`,默认就只送页面图片。** 不设时 PDF 是"页面图片 + 抽取文字"两层都送;设了 `processing` 却不写 `content_layers`,就只剩图片,文字层被悄悄丢掉。所以只想切页时要像上面第一行那样把两层都写上。实测(3 页 PDF):不设 processing 是 text 233 / image 1560;只给页码 1–3 是 text 141 / image 1560,和"只要 page_image"完全一样;只要 page_text 是 text 161、没有 image。`processing.type` 必填(只有 `"static"`),Decisions 文档页的字段表里没写,工厂方法已经带上。
 
 **两处官方文档不准确,已实测修正**:
 
@@ -663,7 +676,7 @@ decision.getUsage().getTotalOutputTokens();      // 恒为 0
 
 **这个端点是 snake_case**(`total_input_tokens` / `input_tokens_by_modality` / `mime_type`),和 Gemini 其他接口的 camelCase 不一样。SDK 的 Gemini mapper 没设命名策略,所以这些字段都显式标了 `@JsonProperty`,并有变异测试兜底 —— 漏一个就是静默读不到。
 
-**不支持的东西**(官方列出):上下文缓存、Batch API、Flex / Priority 推理、对话历史、thought 块、工具调用块、YouTube 链接、`gs://` URI。问题的 `instructions` 只接受文本。
+**不支持的东西**(官方列出):上下文缓存、Batch API、Flex / Priority 推理、对话历史、thought 块、工具调用块、`gs://` URI。问题的 `instructions` 只接受文本(文档说也可以传 `TextContent` / `TextContent[]`,实测和传等价的字符串结果完全一致,所以 SDK 保持 `String`)。
 
 **限额**:问题 1–1000 条;上下文窗口 262144 token(输入与所有问题合计);choice 选项 2–255;score 档位 2–255(建议 2–10);inline 数据单请求 100MB、PDF 50MB;外部 URL 单个 15MB。安全拦截返回 HTTP 400 且**没有 `answers`**,所以在 SDK 里表现为抛异常,而不是返回一个带空洞的 `Decision`。
 
@@ -828,6 +841,7 @@ GA 的 session 形状和旧版不同:音频设置嵌在 `audio.input` / `audio.o
 - Claude 文档引用:document 块用 `setCitations(ChatMessageContent.citationsEnabled())` 开启;返回的 text 块的 `getCitations()` 是引用列表。同一个字段在两种块上类型不同,所以是 `Object`
 - **Gemini `FunctionCall.getId()` / `FunctionResponse.setId()`**:并行函数调用时靠它把调用和响应对上
 - Gemini `Part.setFileData(FileData.of(uri, mime))`:引用 Files API 上传的文件或 YouTube 链接;`Tool.urlContext()` 让模型读取 prompt 里的 URL
+- **Gemini Decisions 的 PDF `processing`**:`DecisionInput.document(pdf, DecisionProcessing.pages(...) / layers(...))` 选页码、选文字层或图片层。注意设了它默认就只送图片,详见上面 Decisions 一节。Decisions 的视频块现在也收 YouTube 链接了
 - Responses API 的 `input_tokens_details.cache_write_tokens`:2.3.0 给 chat completions 补过,这次补到 Responses API
 
 #### 序列化方面的修正

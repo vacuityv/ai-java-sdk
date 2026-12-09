@@ -1,7 +1,10 @@
 package me.vacuity.ai.sdk.test.unit;
 
 import me.vacuity.ai.sdk.gemini.GeminiClient;
+import me.vacuity.ai.sdk.gemini.decision.constant.DecisionConstant;
+import me.vacuity.ai.sdk.gemini.decision.entity.ModalityTokenCount;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionInput;
+import me.vacuity.ai.sdk.gemini.decision.request.DecisionProcessing;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionQuestion;
 import me.vacuity.ai.sdk.gemini.decision.request.DecisionRequest;
 import me.vacuity.ai.sdk.gemini.decision.response.Decision;
@@ -20,7 +23,10 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -178,6 +184,123 @@ public class GeminiDecisionLiveSmokeTest {
 
         assertTrue(e.getMessage().contains("low"),
                 "the server should list the accepted resolutions: " + e.getMessage());
+    }
+
+    // ------------------------------------------------------------- 文档 processing(2.7.0)
+
+    /** Only page 3 of {@link #threePagePdf()} mentions BANANA. */
+    private Decision askAboutBanana(DecisionProcessing processing) throws Exception {
+        String pdf = threePagePdf();
+        return client().createDecision(DecisionRequest.builder()
+                .model(MODEL)
+                .input(Collections.singletonList(processing == null
+                        ? DecisionInput.document(pdf)
+                        : DecisionInput.document(pdf, processing)))
+                .questions(Collections.singletonMap("banana",
+                        DecisionQuestion.noul("Does the document mention the word BANANA?")))
+                .build());
+    }
+
+    /** The page range must reach the server and change what is read. */
+    @Test
+    public void aPageRangeLimitsWhatIsRead() throws Exception {
+        String both[] = {DecisionConstant.CONTENT_LAYER_PAGE_IMAGE,
+                DecisionConstant.CONTENT_LAYER_PAGE_TEXT};
+        double withoutPage3 = askAboutBanana(DecisionProcessing.pages(1, 2, both))
+                .answer("banana").getNoul();
+        double page3Only = askAboutBanana(DecisionProcessing.pages(3, 3, both))
+                .answer("banana").getNoul();
+
+        assertTrue(withoutPage3 < 0.5, "pages 1-2 never mention it; P(yes)=" + withoutPage3);
+        assertTrue(page3Only > 0.5, "page 3 does; P(yes)=" + page3Only);
+    }
+
+    /** page_text alone sends no page images, so nothing is billed as image. */
+    @Test
+    public void pageTextAloneSendsNoImageTokens() throws Exception {
+        Map<String, Integer> full = byModality(askAboutBanana(null));
+        Map<String, Integer> textOnly = byModality(askAboutBanana(
+                DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_TEXT)));
+
+        assertTrue(full.containsKey("image"), "by default the pages go as images: " + full);
+        assertTrue(!textOnly.containsKey("image"), "page_text only: " + textOnly);
+    }
+
+    /**
+     * The trap the javadoc warns about: once processing is set, the default
+     * layer is page_image alone. A page range with no layers is billed exactly
+     * like page_image only, so the extracted text is gone.
+     */
+    @Test
+    public void aPageRangeWithoutLayersSendsImagesOnly() throws Exception {
+        Map<String, Integer> rangeOnly = byModality(askAboutBanana(DecisionProcessing.pages(1, 3)));
+        Map<String, Integer> imageOnly = byModality(askAboutBanana(
+                DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_IMAGE)));
+
+        assertEquals(imageOnly, rangeOnly);
+    }
+
+    /**
+     * Public YouTube URLs work on video blocks. The docs said otherwise when
+     * 2.5.0 shipped; this pins the current behaviour so a reversal shows up.
+     * The video is 19 seconds, about 2,000 input tokens.
+     */
+    @Test
+    public void aYouTubeUrlIsAcceptedOnAVideoBlock() {
+        Decision decision = client().createDecision(DecisionRequest.builder()
+                .model(MODEL)
+                .input(Collections.singletonList(DecisionInput.uri(DecisionConstant.INPUT_VIDEO,
+                        "https://www.youtube.com/watch?v=jNQXAC9IVRw", "video/mp4")))
+                .questions(Collections.singletonMap("zoo",
+                        DecisionQuestion.noul("Does the video show a person standing in front of elephants?")))
+                .build());
+
+        assertNotNull(decision.answer("zoo").getNoul());
+        assertTrue(byModality(decision).containsKey("audio"),
+                "the video's soundtrack is read too: " + byModality(decision));
+    }
+
+    private static Map<String, Integer> byModality(Decision decision) {
+        Map<String, Integer> m = new TreeMap<>();
+        for (ModalityTokenCount c : decision.getUsage().getInputTokensByModality()) {
+            m.put(c.getModality(), c.getTokens());
+        }
+        return m;
+    }
+
+    /** A three-page text PDF built by hand, so the test needs no fixture. */
+    private static String threePagePdf() {
+        String[] pages = {"Page one. Quarterly report: revenue was flat.",
+                "Page two. Costs went down slightly.",
+                "Page three. The secret code word is BANANA."};
+        List<String> objs = new java.util.ArrayList<>();
+        objs.add("<< /Type /Catalog /Pages 2 0 R >>");
+        objs.add(null);
+        objs.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        StringBuilder kids = new StringBuilder();
+        for (String text : pages) {
+            String stream = "BT /F1 18 Tf 72 700 Td (" + text + ") Tj ET";
+            objs.add("<< /Length " + stream.length() + " >>\nstream\n" + stream + "\nendstream");
+            int contents = objs.size();
+            objs.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    + "/Resources << /Font << /F1 3 0 R >> >> /Contents " + contents + " 0 R >>");
+            kids.append(objs.size()).append(" 0 R ");
+        }
+        objs.set(1, "<< /Type /Pages /Kids [" + kids.toString().trim() + "] /Count " + pages.length + " >>");
+        StringBuilder pdf = new StringBuilder("%PDF-1.4\n");
+        List<Integer> offsets = new java.util.ArrayList<>();
+        for (int i = 0; i < objs.size(); i++) {
+            offsets.add(pdf.length());
+            pdf.append(i + 1).append(" 0 obj\n").append(objs.get(i)).append("\nendobj\n");
+        }
+        int xref = pdf.length();
+        pdf.append("xref\n0 ").append(objs.size() + 1).append("\n0000000000 65535 f \n");
+        for (int off : offsets) {
+            pdf.append(String.format("%010d 00000 n \n", off));
+        }
+        pdf.append("trailer\n<< /Size ").append(objs.size() + 1).append(" /Root 1 0 R >>\nstartxref\n")
+                .append(xref).append("\n%%EOF\n");
+        return Base64.getEncoder().encodeToString(pdf.toString().getBytes(StandardCharsets.US_ASCII));
     }
 
     private static Map<String, String> alertOptions() {

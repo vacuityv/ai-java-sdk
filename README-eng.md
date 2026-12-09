@@ -658,7 +658,20 @@ decision.getUsage().getTotalOutputTokens();       // always 0
         DecisionInput.document(base64Pdf)))                   // application/pdf only
 ```
 
-`audio` and `video` work too, as does referencing by URL: `DecisionInput.uri("image", url, "image/png")` — note that **Google fetches the URL**, so it has to be reachable from their side, not just yours.
+`audio` and `video` work too, as does referencing by URL: `DecisionInput.uri("image", url, "image/png")` — note that **Google fetches the URL**, so it has to be reachable from their side, not just yours. Files API URIs work as well, and a video block can take a public YouTube URL directly (`DecisionInput.uri("video", youtubeUrl, "video/mp4")`). When 2.5.0 shipped the docs said YouTube was unsupported; they have since changed, and it is confirmed live.
+
+**Reading only some pages, or only the text layer, of a PDF** (since 2.7.0):
+
+```java
+// Pages 3–7 only, with both the page images and the text
+DecisionInput.document(base64Pdf, DecisionProcessing.pages(3, 7,
+        DecisionConstant.CONTENT_LAYER_PAGE_IMAGE, DecisionConstant.CONTENT_LAYER_PAGE_TEXT));
+
+// The whole document as extracted text, no page images — no image tokens at all
+DecisionInput.document(base64Pdf, DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_TEXT));
+```
+
+**Gotcha: once `processing` is set, the default is page images only.** Without it a PDF goes as both page images and extracted text; with `processing` but no `content_layers`, only the images go and the text layer is silently dropped. So when slicing pages, list both layers as in the first example. Measured on a three-page PDF: no processing, text 233 / image 1560; pages 1–3 with no layers, text 141 / image 1560 — identical to page_image only; page_text only, text 161 and no image. `processing.type` is required (the only value is `"static"`); the Decisions page's field table omits it, and the factories set it.
 
 **Two places where the official page is wrong, corrected against the live API**:
 
@@ -667,7 +680,7 @@ decision.getUsage().getTotalOutputTokens();       // always 0
 
 **This endpoint is snake_case** (`total_input_tokens`, `input_tokens_by_modality`, `mime_type`), unlike the camelCase the rest of the Gemini API uses. The Gemini client's mapper sets no naming strategy, so every such field carries an explicit `@JsonProperty`, with mutation tests behind them — a missing one would simply read as null forever.
 
-**Not supported** (per the official page): context caching, the Batch API, Flex and Priority inference, conversation history, thought blocks, tool-call blocks, YouTube links and `gs://` URIs. A question's `instructions` accepts text only.
+**Not supported** (per the official page): context caching, the Batch API, Flex and Priority inference, conversation history, thought blocks, tool-call blocks and `gs://` URIs. A question's `instructions` accepts text only (the docs also allow `TextContent` / `TextContent[]`; measured, they give exactly the same result as the equivalent string, so the SDK keeps `String`).
 
 **Limits**: 1–1000 questions; a 262144-token context window across the input and all questions; 2–255 choice options; 2–255 score levels (2–10 recommended); 100MB of inline data per request, 50MB for PDFs; 15MB per external URL. A safety block returns HTTP 400 with **no `answers`**, so it surfaces as a thrown exception rather than a `Decision` with holes in it.
 
@@ -832,6 +845,7 @@ Kept, but deprecated with the reason and the replacement spelled out: Assistants
 - Claude document citations: turn them on with `setCitations(ChatMessageContent.citationsEnabled())` on the document block; a returned text block's `getCitations()` is the list. The one field has a different type on each block, hence `Object`
 - **Gemini `FunctionCall.getId()` / `FunctionResponse.setId()`**: pairs calls with responses when several run in parallel
 - Gemini `Part.setFileData(FileData.of(uri, mime))` references a Files API upload or a YouTube URL; `Tool.urlContext()` lets the model read URLs in the prompt
+- **Gemini Decisions PDF `processing`**: `DecisionInput.document(pdf, DecisionProcessing.pages(...) / layers(...))` picks pages and the text or image layer. Setting it makes page images the only default layer — see the Decisions section above. Decisions video blocks now accept YouTube URLs too
 - Responses API `input_tokens_details.cache_write_tokens` — added to chat completions in 2.3.0, now on the Responses API too
 
 #### Serialization fixes

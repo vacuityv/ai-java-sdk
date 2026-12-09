@@ -46,8 +46,11 @@ public class DecisionInput {
      * An external URL for a media block, up to 15MB, fetched by Google rather
      * than by this SDK — so it has to be reachable from their side, not only
      * from yours. An unreachable one answers
-     * {@code Cannot fetch content from the provided URL}. YouTube links and
-     * {@code gs://} URIs are not supported.
+     * {@code Cannot fetch content from the provided URL}. Files API URIs work
+     * too, and public YouTube URLs on video blocks (with
+     * {@code mime_type "video/mp4"}) — the 2.5.0 note saying otherwise followed
+     * the docs of the time, which have since changed; verified live on
+     * 2026-12-09. {@code gs://} URIs are not supported.
      */
     private String uri;
 
@@ -56,10 +59,20 @@ public class DecisionInput {
     private String mimeType;
 
     /**
-     * "low", "medium", "high", or "ultra_high" for images. Optional; the page
-     * states no default.
+     * "low", "medium", "high", or "ultra_high" (images only) on image, video
+     * and document blocks. Audio takes none. Optional; documents default to
+     * "medium".
      */
     private String resolution;
+
+    /**
+     * Document blocks only: which pages and which layers to read. Setting it
+     * changes the default layer to page images only — see
+     * {@link DecisionProcessing}.
+     *
+     * @since 2.7.0
+     */
+    private DecisionProcessing processing;
 
     /** A text block. */
     public static DecisionInput text(String text) {
@@ -88,11 +101,24 @@ public class DecisionInput {
     }
 
     /**
-     * A PDF from inline base64. Its tokens are reported under the "image"
-     * modality, not a document one.
+     * A PDF from inline base64. Its rendered pages are reported under the
+     * "image" modality and its extracted text under "text"; there is no
+     * document modality.
      */
     public static DecisionInput document(String base64Data) {
         return media("document", base64Data, "application/pdf");
+    }
+
+    /**
+     * A PDF from inline base64, read as {@code processing} says — e.g.
+     * {@code DecisionProcessing.layers(DecisionConstant.CONTENT_LAYER_PAGE_TEXT)} to skip the
+     * page images.
+     *
+     * @since 2.7.0
+     */
+    public static DecisionInput document(String base64Data, DecisionProcessing processing) {
+        return DecisionInput.builder().type("document")
+                .data(base64Data).mimeType("application/pdf").processing(processing).build();
     }
 
     /** Any media block referenced by URL instead of uploaded. */
