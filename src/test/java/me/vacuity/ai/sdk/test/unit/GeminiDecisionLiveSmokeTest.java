@@ -260,6 +260,18 @@ public class GeminiDecisionLiveSmokeTest {
                 "the video's soundtrack is read too: " + byModality(decision));
     }
 
+    /**
+     * The other trap the javadoc warns about: a start page past the end is not
+     * an error. The slice is empty, the call succeeds, and nothing of the
+     * document is billed — the model answered without it.
+     */
+    @Test
+    public void aStartPagePastTheEndSucceedsWithoutTheDocument() throws Exception {
+        Map<String, Integer> pastEnd = byModality(askAboutBanana(DecisionProcessing.pages(10, null)));
+
+        assertTrue(!pastEnd.containsKey("image"), "no page was read: " + pastEnd);
+    }
+
     private static Map<String, Integer> byModality(Decision decision) {
         Map<String, Integer> m = new TreeMap<>();
         for (ModalityTokenCount c : decision.getUsage().getInputTokensByModality()) {

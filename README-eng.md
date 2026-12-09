@@ -658,7 +658,7 @@ decision.getUsage().getTotalOutputTokens();       // always 0
         DecisionInput.document(base64Pdf)))                   // application/pdf only
 ```
 
-`audio` and `video` work too, as does referencing by URL: `DecisionInput.uri("image", url, "image/png")` — note that **Google fetches the URL**, so it has to be reachable from their side, not just yours. Files API URIs work as well, and a video block can take a public YouTube URL directly (`DecisionInput.uri("video", youtubeUrl, "video/mp4")`). When 2.5.0 shipped the docs said YouTube was unsupported; they have since changed, and it is confirmed live.
+`audio` and `video` work too, as does referencing by URL: `DecisionInput.uri("image", url, "image/png")` — note that **Google fetches the URL**, so it has to be reachable from their side, not just yours. Files API URIs work as well, and a video block can take a public YouTube URL directly (`DecisionInput.uri("video", youtubeUrl, "video/mp4")`). When 2.5.0 shipped the docs said YouTube was unsupported; they have since changed. Both are confirmed live.
 
 **Reading only some pages, or only the text layer, of a PDF** (since 2.7.0):
 
@@ -672,6 +672,10 @@ DecisionInput.document(base64Pdf, DecisionProcessing.layers(DecisionConstant.CON
 ```
 
 **Gotcha: once `processing` is set, the default is page images only.** Without it a PDF goes as both page images and extracted text; with `processing` but no `content_layers`, only the images go and the text layer is silently dropped. So when slicing pages, list both layers as in the first example. Measured on a three-page PDF: no processing, text 233 / image 1560; pages 1–3 with no layers, text 141 / image 1560 — identical to page_image only; page_text only, text 161 and no image. `processing.type` is required (the only value is `"static"`); the Decisions page's field table omits it, and the factories set it.
+
+**Another gotcha: a start page past the end of the file is not an error.** The slice is empty, the call succeeds, and the model answers without having seen the document (measured: a question the document answers yes to came back P(yes)=0.43, billing only the question's text tokens). Only `start_page` ≤ 0 and `end_page` < `start_page` are rejected.
+
+**`resolution`, measured**: on a PDF it works — image tokens per page are 520 by default, 266 at `low`, about 1,100 at `high`. On a video referenced by URL (YouTube and an HTTPS mp4 both tried), `low` billed exactly the same as the default.
 
 **Two places where the official page is wrong, corrected against the live API**:
 

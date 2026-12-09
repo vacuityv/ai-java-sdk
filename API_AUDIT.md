@@ -161,3 +161,5 @@ Decisions 是 2.5.0 接的,没有机器可读规格(discovery 里没有这个端
 
 未解释的实测差异:不设 `processing` 时 text 233,显式要两层时 text 167,只记录不下结论。
 
+补测(同日):未知的 `content_layers` / `type` 返回 400 并列出合法值;Files API URI 可用;`start_page` 0 与 `end_page` < `start_page` 返回 400,**起始页超出末页返回 200、切片为空,模型照样作答(0.43)**,已写进 javadoc 与 README;`resolution` 在 PDF 上有效(每页 image token 266 / 520 / ~1100),在 URL 引用的视频(YouTube、HTTPS mp4)上 `low` 与默认计费相同,inline 视频未测。
+

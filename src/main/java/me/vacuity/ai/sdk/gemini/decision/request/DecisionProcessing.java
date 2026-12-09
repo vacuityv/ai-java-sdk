@@ -29,7 +29,8 @@ import java.util.List;
  * page_text only, text=161 and no image tokens.
  * <p>
  * The layer and type values are not validated here; the server rejects unknown
- * ones and lists what it accepts.
+ * ones and lists what it accepts ({@code Supported values: 'page_image',
+ * 'page_text'}). All of the above measured 2026-12-09.
  *
  * @author vacuity
  * @since 2.7.0
@@ -60,15 +61,22 @@ public class DecisionProcessing {
 
         /**
          * First page, 1-indexed, inclusive. Defaults to 1 when only
-         * {@code endPage} is set. 0 or less is rejected; past the end of the
-         * file gives an empty slice.
+         * {@code endPage} is set. 0 or less is rejected.
+         * <p>
+         * <strong>Past the end of the file is not an error.</strong> The slice
+         * is empty and the call still succeeds, answering without the document:
+         * measured, a question the document answers yes to came back
+         * P(yes)=0.43 with only the question's text tokens billed. Check the
+         * page count yourself, or look for the missing "image" / document text
+         * in {@code usage}.
          */
         @JsonProperty("start_page")
         private Integer startPage;
 
         /**
          * Last page, 1-indexed, inclusive. Defaults to the last page when only
-         * {@code startPage} is set, and clamps to the end of the file.
+         * {@code startPage} is set, and clamps to the end of the file. Less
+         * than {@code startPage} is rejected.
          */
         @JsonProperty("end_page")
         private Integer endPage;

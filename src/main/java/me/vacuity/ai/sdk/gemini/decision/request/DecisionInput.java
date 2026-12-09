@@ -60,8 +60,12 @@ public class DecisionInput {
 
     /**
      * "low", "medium", "high", or "ultra_high" (images only) on image, video
-     * and document blocks. Audio takes none. Optional; documents default to
-     * "medium".
+     * and document blocks. Audio takes none. Optional.
+     * <p>
+     * Measured 2026-12-09: on a PDF it changes the image tokens per page from
+     * 520 (default) to 266 at "low" and about 1,100 at "high". On a video
+     * referenced by URL — YouTube or an HTTPS mp4 — "low" billed exactly the
+     * same as the default; inline video bytes were not measured.
      */
     private String resolution;
 

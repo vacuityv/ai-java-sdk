@@ -654,7 +654,7 @@ decision.getUsage().getTotalOutputTokens();      // 恒为 0
         DecisionInput.document(base64Pdf)))                   // 仅 application/pdf
 ```
 
-也支持 `audio` / `video`,以及用 URL 引用:`DecisionInput.uri("image", url, "image/png")` —— 注意 URL 是**由 Google 去抓**,得从他们那边能访问到,不是从你这边。Files API 的 URI 也行;视频块还可以直接给公开的 YouTube 链接(`DecisionInput.uri("video", youtubeUrl, "video/mp4")`)。2.5.0 时官方文档写的是不支持 YouTube,现在改了,已真机确认。
+也支持 `audio` / `video`,以及用 URL 引用:`DecisionInput.uri("image", url, "image/png")` —— 注意 URL 是**由 Google 去抓**,得从他们那边能访问到,不是从你这边。Files API 的 URI 也行;视频块还可以直接给公开的 YouTube 链接(`DecisionInput.uri("video", youtubeUrl, "video/mp4")`)。2.5.0 时官方文档写的是不支持 YouTube,现在改了。两者都已真机确认。
 
 **PDF 只读部分页、只读文字层**(2.7.0 起):
 
@@ -668,6 +668,10 @@ DecisionInput.document(base64Pdf, DecisionProcessing.layers(DecisionConstant.CON
 ```
 
 **坑:一旦设了 `processing`,默认就只送页面图片。** 不设时 PDF 是"页面图片 + 抽取文字"两层都送;设了 `processing` 却不写 `content_layers`,就只剩图片,文字层被悄悄丢掉。所以只想切页时要像上面第一行那样把两层都写上。实测(3 页 PDF):不设 processing 是 text 233 / image 1560;只给页码 1–3 是 text 141 / image 1560,和"只要 page_image"完全一样;只要 page_text 是 text 161、没有 image。`processing.type` 必填(只有 `"static"`),Decisions 文档页的字段表里没写,工厂方法已经带上。
+
+**另一个坑:起始页超出末页不报错。** 切出来是空的,调用照样成功,模型在没看到文档的情况下照样回答(实测一个文档里答案是"是"的问题,返回 P(yes)=0.43,只计了问题本身的 text token)。`start_page` ≤ 0、`end_page` < `start_page` 才会 400。
+
+**`resolution` 实测**:PDF 上有效,每页 image token 默认 520、`low` 266、`high` 约 1100;但用 URL 引用的视频(YouTube 和 HTTPS mp4 都试了)设 `low` 和默认计费完全一样。
 
 **两处官方文档不准确,已实测修正**:
 
