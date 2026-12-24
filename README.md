@@ -20,6 +20,7 @@
 - 拒绝原因（`stop_details`）、任务预算（`task_budget`）、上下文编辑、MCP server、fast mode 等
 - `anthropic-beta` 头可按请求配置
 - thinking 块前缀校验（`block_binding`）与思考 token 明细（`output_tokens_details`）
+- [可续传消息 Resumable Messages](https://platform.claude.com/docs/en/build-with-claude/resumption)（beta，2.8.0 起）
 
 ## 支持的 Google Gemini
 
@@ -484,14 +485,14 @@ if (!area.isRefusal()) {
 
 ### Gemini 内置工具与函数声明同时使用
 
-`gemini-4-argon` 在同一请求里既挂函数声明又挂 `googleSearch` 时，必须开启
+`gemini-4-carbon` 在同一请求里既挂函数声明又挂 `googleSearch` 时，必须开启
 `toolConfig.includeServerSideToolInvocations`，否则直接 400：
 
 > Please enable tool_config.include_server_side_tool_invocations to use Built-in tools with Function calling.
 
 ```java
 ChatRequest request = ChatRequest.builder()
-        .model("gemini-4-argon")
+        .model("gemini-4-carbon")
         .contents(contents)
         .tools(Collections.singletonList(
                 Tool.functionsWithGoogleSearch(functions)))   // 函数声明 + 内置搜索
@@ -801,6 +802,64 @@ ChatRequest.builder()
 
 **放置位置**和其他带内容的 system 消息一样:必须紧跟 `user` 轮(或结束于服务端工具结果的 `assistant` 轮),并且后面接 `assistant` 轮或作为数组最后一条。放在 `messages[0]` 会被拒,服务端会提示改用顶层 `system` 参数。
 
+### Claude:可续传消息 Resumable Messages(2.8.0,beta)
+
+回答停在 `max_tokens`、服务端超时或 `pause_turn` 时,API 可以给一个**续传 token**。把已经写完的块和 token 发回去,Claude 从断点接着写,而不是重写一遍。一个 assistant 回合可以跨好几次请求。
+
+```java
+// 默认读超时只有 10 秒。非流式请求要等整段生成完才有字节返回,32K 输出要几分钟,必须给足超时。
+ClaudeClient client = new ClaudeClient(apiKey, Duration.ofMinutes(15));
+List<ChatMessage> question = new ArrayList<>();
+question.add(new ChatMessage("user", "..."));
+ChatRequest.ChatRequestBuilder req = ChatRequest.builder()
+        .model("claude-opus-5-6")
+        .maxTokens(32768)
+        .betas(Collections.singletonList("resumption-2026-10-08"))
+        .messages(question);
+
+ChatResponse r = client.chat(req.resumption(Resumption.enabled()).build());
+List<ChatMessageContent> turn = new ArrayList<>();   // 整个回合共用一条 assistant 消息
+int resumes = 0;
+while (r.getResumptionToken() != null && resumes++ < 3) {   // 自己设上限:每次续传都单独计费
+    turn.addAll(r.getContent());                              // 只放完整块
+    List<ChatMessage> next = new ArrayList<>(question);
+    if (!turn.isEmpty()) {
+        next.add(new ChatMessage("assistant", new ArrayList<>(turn)));
+    }
+    r = client.chat(req.messages(next).resumption(Resumption.resume(r.getResumptionToken())).build());
+}
+turn.addAll(r.getContent());
+```
+
+要点:
+
+- **完整块在 `content`,写到一半的块在 `incompleteContent`**(类型为 `incomplete_text` / `incomplete_thinking` / `incomplete_tool_use` 等)。后者只供展示,**不要回传**,续传时 API 会自己重放。
+- `getResumptionToken()` 只在 `stop_details.resumption.type` 为 `available` 时返回 token。拒答时的 `available_on_other_model` 是换模型重试用的(5 分钟有效),它不返回。
+- **流式时 SDK 不替你拼块**:`content_block_stop` 上 `incomplete` 为 true 的块不要放进回传;token 在 `message_delta` 的 `delta.stopDetails.resumption`;续传请求的流会先把那个半截块从头重发一遍,这部分 delta 标 `replayed: true`。拼块时要用全部 delta,界面显示时跳过 replayed。
+- 续传请求**只能改** `max_tokens`、`stream`、`serverTimeoutMinutes`、`service_tier`、`thread`、`cache_control`、`thinking.block_binding`、`mcp_servers` 里的授权 token,以及最新的 `container` ID。其余字段、beta 头、已完成的块都要保持一致,`tools` 和 `output_config` 里的键顺序也算,否则报 `resumption_request_changed`。`max_tokens` 太低也会报这个错。
+- token **24 小时**后过期。`serverTimeoutMinutes` 取 15–60,默认 60。客户端超时太短时,客户端会先断开:请求照样计费,但拿不到 token。长输出建议用 `streamChat`,数据一直在流,10 秒读超时也够用。上面用 `chat` 只是为了示例简短。
+- **计费**:每次续传请求都单独计费,之前的输出算作输入。实测第二次请求的 input 是 69827 = 原输入 37059 + 第一次输出 32768。
+- 错误码在 `((ChatResponseError) e.getDetail()).getError().getDetails().getErrorCode()`,例如 `resumption_token_invalid`。
+- Message Batches 不支持续传。
+
+**实测**(2026-12-24):
+
+| 场景 | 结果 |
+|---|---|
+| `max_tokens` 截断,输出 400–16384 token(Opus 5.5 / 5.6、Haiku 5.5,共 8 次) | 全部 `unavailable`,没有 token |
+| 截断在 32768(Haiku 5.5,输入为长文档) | `available`,token 约 74KB |
+| 用 SDK 的类回传完整块(`thinking` 为空串 + signature)和 token | 被接受,续写的块以断点处的文本开头 |
+| 流式续传到结束 | 开头 40 个 `replayed: true` 的 delta 拼起来恰好等于上次的半截文本,随后是新输出;`end_turn` 时 `stop_details` 里没有 `resumption` |
+| 串行 web search 触发 `pause_turn`(Haiku 5.5) | `available`,token 约 2KB;连同 10 个搜索结果块经 SDK 回传被接受,暂停时没跑完的搜索由服务端补跑,续两次到 `end_turn`,25 次调用与结果一一对应 |
+| 伪造 token | 400 `resumption_token_invalid` |
+| `serverTimeoutMinutes(10)` | 400,下限 15 |
+
+"写 3 万字"这类 prompt 往往远没到上限就 `end_turn` 了,文档原例实测也是如此,写了 5241 token 就结束。要逼出长输出,得让输出长度由输入决定,比如逐段对照翻译一份长文档。
+
+SDK 回传块时会省略值为 null 的字段(全局 NON_NULL),例如 `web_search_tool_result` 里的 `page_age: null`。实测 API 不把这算作改动。
+
+**没测到的**:服务端超时(`server_timeout`)这条暂停路径。
+
 ### 2.7.0:按官方规格全量审计
 
 这一版不是加某个功能,而是把三家**全部已封装的接口**和官方规格逐字段比对了一遍:OpenAI 用官方 `openapi.json`,Gemini 用 v1beta discovery 文档,Claude 用官方 Python SDK 的类型定义(从 spec 生成)。比对靠脚本,不靠人工翻文档;每个疑似问题再用真机验证。
@@ -891,7 +950,9 @@ client.streamChat(request).blockingSubscribe(chunk -> {
 });
 ```
 
-**模型行为差异**：`gemini-4-argon` 默认不思考，只设 `includeThoughts` 不会产生思考 token，必须同时设 `thinkingLevel`（low / medium / high）；`gemini-3.8-flash` 默认即思考。
+**模型行为差异**：`gemini-4-carbon` 和 `gemini-3.8-flash` 默认即思考，不设 `thinkingLevel` 也会产生思考 token 并计费；想少花思考 token 就设 `thinkingLevel("low")`。
+
+> ⚠️ `gemini-4-argon` 已弃用：2026-12-15 起请求会自动路由到 `gemini-4-carbon` 并按 Carbon 价格计费，新项目不能再调用。旧版 README 说的"argon 默认不思考"**已不成立**，2026-12-24 实测不设 `thinkingLevel` 时每次都有思考 token，按 `getBillableOutputTokenCount()` 计费才不会漏。
 
 ### Claude 流式的截断判断
 

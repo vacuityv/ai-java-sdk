@@ -7,8 +7,10 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Extra detail about why generation stopped. Populated only when
- * stop_reason is "refusal"; null for every other stop reason.
+ * Extra detail about why generation stopped. Without Resumable Messages it is
+ * populated only when stop_reason is "refusal". With Resumable Messages enabled
+ * (beta "resumption-2026-10-08") every response carries it, and {@link #resumption}
+ * says whether the turn can be resumed.
  *
  * @author: vacuity
  * @create: 2026-08-10
@@ -21,7 +23,8 @@ import lombok.NoArgsConstructor;
 public class StopDetails {
 
     /**
-     * Always "refusal" when present.
+     * Mirrors the stop reason: "refusal", or with Resumable Messages also
+     * "max_tokens", "server_timeout", "pause_turn" and the others.
      */
     private String type;
 
@@ -35,4 +38,12 @@ public class StopDetails {
      * Human-readable explanation. Not guaranteed to be present.
      */
     private String explanation;
+
+    /**
+     * Resumable Messages (beta): {@code {"type":"available","token":"..."}} when the
+     * turn can be resumed. Absent at stops such as end_turn or tool_use.
+     * See {@link Resumption}.
+     * @since 2.8.0
+     */
+    private Resumption resumption;
 }

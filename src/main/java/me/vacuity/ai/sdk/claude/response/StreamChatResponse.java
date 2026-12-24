@@ -38,4 +38,20 @@ public class StreamChatResponse {
     private ChatResponseError.ChatResponseErrorDetail error;
 
     private Usage usage;
+
+    /**
+     * Resumable Messages (beta), on content_block_stop: true when the block is incomplete.
+     * Leave that block out of the content you send back; a stream does not fill
+     * incomplete_content.
+     * @since 2.8.0
+     */
+    private Boolean incomplete;
+
+    /**
+     * Resumable Messages (beta), on content_block_delta: true when a paused response
+     * already returned this output. A resuming stream sends the incomplete block again from
+     * its start; build the block from every delta, but skip replayed ones in a display.
+     * @since 2.8.0
+     */
+    private Boolean replayed;
 }

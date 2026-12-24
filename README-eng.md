@@ -22,6 +22,7 @@ It targets Java 8 and builds on JDK 8 through 23.
 - Refusal details (`stop_details`), task budgets, context editing, MCP servers, fast mode and more
 - Per-request `anthropic-beta` header
 - Thinking block prefix validation (`block_binding`) and the thinking-token breakdown (`output_tokens_details`)
+- [Resumable Messages](https://platform.claude.com/docs/en/build-with-claude/resumption) (beta, from 2.8.0)
 
 ## Supported Google Gemini
 
@@ -489,13 +490,13 @@ Things to watch:
 
 ### Combining Gemini built-in tools with function declarations
 
-On `gemini-4-argon`, a request carrying both function declarations and `googleSearch` must enable `toolConfig.includeServerSideToolInvocations` or the API returns a 400:
+On `gemini-4-carbon`, a request carrying both function declarations and `googleSearch` must enable `toolConfig.includeServerSideToolInvocations` or the API returns a 400:
 
 > Please enable tool_config.include_server_side_tool_invocations to use Built-in tools with Function calling.
 
 ```java
 ChatRequest request = ChatRequest.builder()
-        .model("gemini-4-argon")
+        .model("gemini-4-carbon")
         .contents(contents)
         .tools(Collections.singletonList(
                 Tool.functionsWithGoogleSearch(functions)))   // declarations + built-in search
@@ -805,6 +806,68 @@ By contrast, a **plain mid-conversation system message — no `clear_at` — may
 
 **Placement** is the same as for any system message carrying content: it must follow a `user` turn (or an `assistant` turn ending in a server tool result) and must precede an `assistant` turn or end the array. As `messages[0]` it is rejected, with the server pointing at the top-level `system` parameter instead.
 
+### Claude: Resumable Messages (2.8.0, beta)
+
+When a response stops at `max_tokens`, at the server timeout or with `pause_turn`, the API can return a **resumption token**. Send the complete blocks back with the token and Claude continues from where it stopped instead of starting over. One assistant turn can span several requests.
+
+```java
+// The default read timeout is 10 seconds. A non-streaming request returns no bytes until the
+// whole output is generated, and 32K of output takes minutes, so give it enough time.
+ClaudeClient client = new ClaudeClient(apiKey, Duration.ofMinutes(15));
+List<ChatMessage> question = new ArrayList<>();
+question.add(new ChatMessage("user", "..."));
+ChatRequest.ChatRequestBuilder req = ChatRequest.builder()
+        .model("claude-opus-5-6")
+        .maxTokens(32768)
+        .betas(Collections.singletonList("resumption-2026-10-08"))
+        .messages(question);
+
+ChatResponse r = client.chat(req.resumption(Resumption.enabled()).build());
+List<ChatMessageContent> turn = new ArrayList<>();   // one assistant message for the whole turn
+int resumes = 0;
+while (r.getResumptionToken() != null && resumes++ < 3) {   // your own limit: every resume is billed
+    turn.addAll(r.getContent());                              // complete blocks only
+    List<ChatMessage> next = new ArrayList<>(question);
+    if (!turn.isEmpty()) {
+        next.add(new ChatMessage("assistant", new ArrayList<>(turn)));
+    }
+    r = client.chat(req.messages(next).resumption(Resumption.resume(r.getResumptionToken())).build());
+}
+turn.addAll(r.getContent());
+```
+
+Points to know:
+
+- **Complete blocks are in `content`; the block it stopped inside is in `incompleteContent`** (typed `incomplete_text`, `incomplete_thinking`, `incomplete_tool_use` and so on). That one is for display only: **don't send it back**. The API replays it when you resume.
+- `getResumptionToken()` returns a token only when `stop_details.resumption.type` is `available`. The `available_on_other_model` token from a refusal is for retrying on another model (valid 5 minutes), and it is not returned.
+- **When streaming, the SDK doesn't assemble blocks for you**:
+  - Leave out a block whose `content_block_stop` has `incomplete: true`.
+  - The token is in `message_delta`'s `delta.stopDetails.resumption`.
+  - A resuming stream first sends the incomplete block again from its start, marked `replayed: true`. Build the block from every delta, but skip replayed ones in a display.
+- A resuming request **can change only** `max_tokens`, `stream`, `serverTimeoutMinutes`, `service_tier`, `thread`, `cache_control`, `thinking.block_binding`, the authorization tokens in `mcp_servers` and the latest `container` ID. Every other field, the beta headers and the complete blocks must stay the same, key order in `tools` and `output_config` included, or it returns `resumption_request_changed`. A `max_tokens` that is too low also returns it.
+- The token expires after **24 hours**. `serverTimeoutMinutes` takes 15–60 (default 60). A client timeout that is too short cuts the request first: it is still billed, and you get no token. Use `streamChat` for long output: bytes keep flowing, so even the 10-second read timeout is enough. The sample uses `chat` only for brevity.
+- **Billing**: each resuming request is billed, and the earlier output counts as input. Measured: the second request's input was 69827 = the original 37059 + the first response's 32768.
+- The error code is at `((ChatResponseError) e.getDetail()).getError().getDetails().getErrorCode()`, e.g. `resumption_token_invalid`.
+- Message Batches don't support it.
+
+**Measured** (2026-12-24):
+
+| Case | Result |
+|---|---|
+| `max_tokens` stops at 400–16384 output tokens (Opus 5.5 / 5.6, Haiku 5.5; 8 runs) | all `unavailable`, no token |
+| A stop at 32768 (Haiku 5.5, a long document as input) | `available`, a token of about 74 KB |
+| Sending the complete blocks (empty `thinking` + signature) and the token back through the SDK's classes | accepted; the continued block starts with the text cut off |
+| Resuming a stream to the end | 40 `replayed: true` deltas first, which join to exactly the previous incomplete text, then new output; at `end_turn`, `stop_details` has no `resumption` |
+| `pause_turn` from a chain of dependent web searches (Haiku 5.5) | `available`, a token of about 2 KB; sent back through the SDK with 10 search-result blocks and accepted. The API ran the search left pending at the pause, and two resumes reached `end_turn` with 25 calls matching 25 results |
+| A forged token | 400 `resumption_token_invalid` |
+| `serverTimeoutMinutes(10)` | 400; the minimum is 15 |
+
+A prompt like "write 30,000 words" usually ends at `end_turn` long before the limit. The docs' own example did too: it stopped after 5241 tokens. To force long output, make its length depend on the input, for example a paragraph-by-paragraph translation of a long document.
+
+The SDK leaves out null-valued fields when it sends blocks back (global NON_NULL), e.g. `page_age: null` in a `web_search_tool_result`. Measured: the API doesn't treat that as a change.
+
+**Not tested**: the server-timeout (`server_timeout`) pause.
+
 ### 2.7.0: a full audit against the official specs
 
 Rather than one feature, this release compares **every wrapped endpoint** of all three vendors against their official specs, field by field: OpenAI's `openapi.json`, Gemini's v1beta discovery document, and Claude's official Python SDK types (generated from its spec). The comparison is scripted rather than done by reading docs, and each suspected problem was then checked against the live API.
@@ -895,7 +958,9 @@ client.streamChat(request).blockingSubscribe(chunk -> {
 });
 ```
 
-**Model behaviour differs:** `gemini-4-argon` does not think unless `thinkingLevel` (low / medium / high) is set — `includeThoughts` alone produces no thinking tokens. `gemini-3.8-flash` thinks by default.
+**Model behaviour differs:** `gemini-4-carbon` and `gemini-3.8-flash` think by default: thinking tokens are produced and billed even without a `thinkingLevel`. Set `thinkingLevel("low")` to spend fewer of them.
+
+> ⚠️ `gemini-4-argon` is deprecated: since December 15, 2026 its requests route automatically to `gemini-4-carbon` at Carbon rates, and new projects can't call it. Earlier versions of this README said argon doesn't think by default. **That no longer holds**: on 2026-12-24 every request without a `thinkingLevel` reported thinking tokens, so bill from `getBillableOutputTokenCount()`.
 
 ### Detecting truncation on a Claude stream
 

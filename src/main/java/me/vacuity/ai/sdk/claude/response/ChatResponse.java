@@ -42,9 +42,10 @@ public class ChatResponse {
     private String stopSequence;
 
     /**
-     * Populated only when stopReason is "refusal" — carries the policy
-     * category that declined the request. Null for every other stop reason,
-     * so always check stopReason before reading it.
+     * Without Resumable Messages, populated only when stopReason is "refusal" —
+     * carries the policy category that declined the request. With Resumable
+     * Messages enabled, present on every response; its {@code resumption} holds
+     * the token for resuming the turn.
      */
     @JsonProperty("stop_details")
     private StopDetails stopDetails;
@@ -68,4 +69,28 @@ public class ChatResponse {
     /** Cache diagnostics, when the request asked for them (beta). @since 2.7.0 */
     @com.fasterxml.jackson.annotation.JsonProperty("diagnostics")
     private java.util.Map<String, Object> diagnostics;
+    /**
+     * Resumable Messages (beta): the block the response stopped inside, from its start,
+     * typed "incomplete_" plus the block type (e.g. "incomplete_text",
+     * "incomplete_thinking", "incomplete_tool_use"). For display only — never send these
+     * back in messages; the API replays them when you resume. Empty when the response
+     * stopped between blocks. {@link #content} then holds only the complete blocks.
+     * @since 2.8.0
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty("incomplete_content")
+    private List<ChatMessageContent> incompleteContent;
+
+    /**
+     * The token to resume this turn with, or null when {@code stop_details.resumption}
+     * is not "available". Not a wire field.
+     * @since 2.8.0
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getResumptionToken() {
+        if (stopDetails == null || stopDetails.getResumption() == null
+                || !stopDetails.getResumption().isAvailable()) {
+            return null;
+        }
+        return stopDetails.getResumption().getToken();
+    }
 }

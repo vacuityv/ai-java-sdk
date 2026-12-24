@@ -177,4 +177,21 @@ public class ChatRequest {
     /** The workspace to bill and attribute the request to (beta). @since 2.7.0 */
     @com.fasterxml.jackson.annotation.JsonProperty("workspace_id")
     private String workspaceId;
+    /**
+     * Resumable Messages (beta): {@link me.vacuity.ai.sdk.claude.entity.Resumption#enabled()}
+     * on the first request of a turn, {@link me.vacuity.ai.sdk.claude.entity.Resumption#resume(String)}
+     * on each resuming request. Send the "resumption-2026-10-08" flag via {@link #betas}.
+     * @since 2.8.0
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty("resumption")
+    private me.vacuity.ai.sdk.claude.entity.Resumption resumption;
+    /**
+     * How long the API works on one request, in minutes: an integer from 15 to 60
+     * (default 60; values below 15 are rejected). With Resumable Messages enabled, a request
+     * that reaches it ends in a 200 with stop_reason "server_timeout". Beta — send
+     * "resumption-2026-10-08".
+     * @since 2.8.0
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty("server_timeout_minutes")
+    private Integer serverTimeoutMinutes;
 }

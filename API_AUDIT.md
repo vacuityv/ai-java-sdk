@@ -163,3 +163,22 @@ Decisions 是 2.5.0 接的,没有机器可读规格(discovery 里没有这个端
 
 补测(同日):未知的 `content_layers` / `type` 返回 400 并列出合法值;Files API URI 可用;`start_page` 0 与 `end_page` < `start_page` 返回 400,**起始页超出末页返回 200、切片为空,模型照样作答(0.43)**,已写进 javadoc 与 README;`resolution` 在 PDF 上有效(每页 image token 266 / 520 / ~1100),在 URL 引用的视频(YouTube、HTTPS mp4)上 `low` 与默认计费相同,inline 视频未测。
 
+
+### 追加:Claude Resumable Messages(2.8.0,2026-12-24)
+
+12 月 22 日的 release notes 上线了 Resumable Messages(beta `resumption-2026-10-08`)。对照文档 7 个页面(resumption、-responses、-requests、-special-cases、-pricing、-troubleshooting、-refusals)补字段:
+
+| 位置 | 新增 |
+|---|---|
+| 请求 | `resumption`(`Resumption.enabled()` / `resume(token)`)、`server_timeout_minutes` |
+| 响应 | `incomplete_content`、`stop_details.resumption`、派生的 `getResumptionToken()`(`@JsonIgnore`) |
+| 流事件 | `content_block_stop.incomplete`、`content_block_delta.replayed` |
+| 错误 | `error.details.error_code`、顶层 `request_id` |
+
+**真机**:Opus 5.5 / 5.6、Haiku 5.5 上,输出 400–16384 token 时的 `max_tokens` 截断全部是 `unavailable`;Haiku 5.5 截断在 32768 时拿到了 `available` token(约 74KB)。用 SDK 的类回传完整块和 token 被接受,续写的块以断点文本开头。流式续传开头的 `replayed: true` delta 拼起来恰好等于上次的半截文本,最终回合以 `end_turn` 结束。另外实测:伪造 token 返回 400 `resumption_token_invalid`,`server_timeout_minutes` 小于 15 返回 400。
+
+**离线**:18 个测试(请求形状、`resumption` 位于 `messages` 之后、真机 fixture 的解析、完整块回传逐字节一致、流事件、错误码、经本地 HTTP 服务走 `chat` / `streamChat`),8 个变异全部抓到。
+
+**补测 `pause_turn` 与服务端工具块**:让每次搜索词取自上一次结果(互不依赖的搜索会并行,不会暂停),Haiku 5.5 在第 11 次搜索处 `pause_turn` 并给出 token。回传的 10 个 `web_search_tool_result` 里有 85 个 `page_age: null` 被 SDK 省略,API 照常接受;续两次到 `end_turn`,25 次调用与 25 个结果一一对应。
+
+**没覆盖**:服务端超时(`server_timeout`)暂停。
