@@ -6,6 +6,7 @@ import me.vacuity.ai.sdk.gemini.entity.ChatMessage;
 import me.vacuity.ai.sdk.gemini.entity.ChatMessageContentPart;
 import me.vacuity.ai.sdk.gemini.entity.FileData;
 import me.vacuity.ai.sdk.gemini.entity.Tool;
+import me.vacuity.ai.sdk.gemini.entity.UrlContextMetadata;
 import me.vacuity.ai.sdk.gemini.request.ChatRequest;
 import me.vacuity.ai.sdk.gemini.response.ChatResponse;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,8 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,17 +98,29 @@ public class GeminiAuditLiveSmokeTest {
                 + "have been accepted for the call to happen at all");
     }
 
+    /**
+     * The question has to be one the model cannot answer without fetching: url_context has
+     * no documented way to force a call. "Summarize https://example.com" was answered from
+     * memory in 5 of 10 runs, leaving no metadata; this page changes with every release and
+     * was fetched in 10 of 10 (2026-12-24).
+     */
     @Test
     public void urlContextReportsWhatItFetched() {
+        String url = "https://github.com/vacuityv/ai-java-sdk/releases";
         ChatResponse response = client().chat(ChatRequest.builder()
                 .model(MODEL)
-                .contents(Collections.singletonList(user(text("Summarize https://example.com in one sentence."))))
+                .contents(Collections.singletonList(user(text("Open " + url + " and give the version number of the "
+                        + "latest release listed there. It changes often, so read the page; do not answer from memory."))))
                 .tools(Collections.singletonList(Tool.urlContext()))
                 .build());
 
-        assertNotNull(response.getCandidates().get(0).getUrlContextMetadata(),
-                "the url-context tool must report urlContextMetadata");
-        assertTrue(!response.getCandidates().get(0).getUrlContextMetadata().getUrlMetadata().isEmpty());
+        UrlContextMetadata metadata = response.getCandidates().get(0).getUrlContextMetadata();
+        assertNotNull(metadata, "the url-context tool must report urlContextMetadata");
+        assertFalse(metadata.getUrlMetadata().isEmpty());
+        // A failed fetch also yields metadata, so presence alone does not show the page was read.
+        UrlContextMetadata.UrlMetadata fetched = metadata.getUrlMetadata().get(0);
+        assertEquals("URL_RETRIEVAL_STATUS_SUCCESS", fetched.getUrlRetrievalStatus());
+        assertTrue(fetched.getRetrievedUrl().contains("github.com/vacuityv/ai-java-sdk"), fetched.getRetrievedUrl());
     }
 
     /** fileData lets a part reference a video by URL instead of sending bytes. */

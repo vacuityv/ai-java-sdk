@@ -16,7 +16,6 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -34,9 +33,8 @@ public class GeminiUsageLiveSmokeTest {
     }
 
     /**
-     * gemini-4-argon does not think unless thinkingLevel is set — includeThoughts
-     * alone yields no thinking and no thoughtsTokenCount. gemini-3.8-flash thinks
-     * by default. Verified against the live API on 2026-10-21.
+     * Asks the gemini-4 models for "high" so a run reliably reports thinking tokens;
+     * gemini-3.8-flash is left on its default, which also thinks.
      */
     private ChatRequest thinkingRequest(String model) {
         ChatRequest.ThinkingConfig.ThinkingConfigBuilder thinking =
@@ -62,18 +60,18 @@ public class GeminiUsageLiveSmokeTest {
     }
 
     /**
-     * Pins the behaviour difference that makes the helper above necessary: on
-     * gemini-4-argon, includeThoughts without thinkingLevel produces no
-     * thinking at all, so no thoughtsTokenCount is reported.
+     * gemini-4-carbon thinks, and bills for it, without a thinkingLevel. gemini-4-argon did
+     * not, but since 2026-12-15 its requests route to carbon, so the old advice that argon
+     * is free of thinking tokens by default no longer holds.
      */
     @Test
-    public void argonDoesNotThinkWithoutAThinkingLevel() {
-        ChatResponse response = client().chat(buildRequest("gemini-4-argon",
+    public void carbonThinksWithoutAThinkingLevel() {
+        ChatResponse response = client().chat(buildRequest("gemini-4-carbon",
                 ChatRequest.ThinkingConfig.builder().includeThoughts(Boolean.TRUE).build()));
 
-        assertNull(response.getUsageMetadata().getThoughtsTokenCount(),
-                "argon reported thinking without a thinkingLevel — the behaviour changed, "
-                        + "re-check the billing guidance in the release notes");
+        assertNotNull(response.getUsageMetadata().getThoughtsTokenCount(),
+                "carbon reported no thinking without a thinkingLevel — the behaviour changed, "
+                        + "re-check the billing guidance in the README");
     }
 
     private void assertStreamReportsThinking(String model) {
@@ -120,8 +118,8 @@ public class GeminiUsageLiveSmokeTest {
     }
 
     @Test
-    public void argonStreamReportsThinkingTokens() {
-        assertStreamReportsThinking("gemini-4-argon");
+    public void carbonStreamReportsThinkingTokens() {
+        assertStreamReportsThinking("gemini-4-carbon");
     }
 
     @Test
@@ -131,7 +129,7 @@ public class GeminiUsageLiveSmokeTest {
 
     @Test
     public void nonStreamingAlsoReportsThinkingTokens() {
-        ChatResponse response = client().chat(thinkingRequest("gemini-4-argon"));
+        ChatResponse response = client().chat(thinkingRequest("gemini-4-carbon"));
 
         Usage usage = response.getUsageMetadata();
         assertNotNull(usage);

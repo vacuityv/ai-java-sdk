@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Smoke tests against gemini-4-argon with function declarations and the
+ * Smoke tests against gemini-4-carbon (formerly argon, which now routes to it) with function declarations and the
  * googleSearch built-in tool in the same request — the combination that fails
  * without toolConfig.includeServerSideToolInvocations.
  * <p>
@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 @EnabledIfEnvironmentVariable(named = "GEMINI_API_KEY", matches = ".+")
 public class GeminiArgonLiveSmokeTest {
 
-    private static final String MODEL = "gemini-4-argon";
+    private static final String MODEL = "gemini-4-carbon";
 
     private GeminiClient client() {
         return new GeminiClient(System.getenv("GEMINI_API_KEY"), Duration.ofSeconds(180));
@@ -74,7 +74,7 @@ public class GeminiArgonLiveSmokeTest {
     public void withoutTheFlagTheCombinationIsRejected() {
         try {
             client().chat(ask("What is the USD to JPY rate right now?").build());
-            fail("expected gemini-4-argon to reject functions + googleSearch without toolConfig");
+            fail("expected gemini-4-carbon to reject functions + googleSearch without toolConfig");
         } catch (Throwable t) {
             String msg = String.valueOf(t.getMessage());
             assertTrue(msg.contains("include_server_side_tool_invocations"),
